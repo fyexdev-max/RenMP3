@@ -3,36 +3,24 @@ const userUrl = document.getElementById('user-url');
 const loader = document.getElementById('loader');
 const toast = document.getElementById('toast');
 const darkModeToggle = document.getElementById('dark-mode-toggle');
-const btnText = document.getElementById('btn-text');
-const btnLoader = document.getElementById('btn-loader');
 
 const extractVideoId = (url) => {
-    try {
-        const parsedUrl = new URL(url);
-        let videoId;
-        if (parsedUrl.searchParams.has('v')) {
-            videoId = parsedUrl.searchParams.get('v');
-        } else {
-            const segmentUrl = parsedUrl.pathname.split('/');
-            videoId = segmentUrl.find(segment => segment.length === 11);
-        }
-        return videoId;
-    } catch {
-        return null;
+    const parsedUrl = new URL(url);
+    let videoId;
+    if (parsedUrl.searchParams.has('v')) {
+        videoId = parsedUrl.searchParams.get('v');
+    } else {
+        const segmentUrl = parsedUrl.pathname.split('/');
+        videoId = segmentUrl.find(segment => segment.length == 11);
     }
+    return videoId;
 }
 
 const downloadAudio = (result) => {
-    if (!result || !result.link) {
-        alert("Failed to extract audio. Try another link.");
-        return;
-    }
     const reflink = document.createElement("a");
     reflink.href = result.link;
-    reflink.download = `${result.title || 'audio'}.mp3`;
-    document.body.appendChild(reflink);
+    reflink.download = `${result.title}.mp3`;
     reflink.click();
-    document.body.removeChild(reflink);
     showToast();
 }
 
@@ -43,29 +31,9 @@ const showToast = () => {
     }, 3000);
 }
 
-const setLoading = (isLoading) => {
-    if (isLoading) {
-        loader.style.display = 'block';
-        btnText.style.display = 'none';
-        btnLoader.style.display = 'inline-block';
-        downloadButton.disabled = true;
-    } else {
-        loader.style.display = 'none';
-        btnText.style.display = 'inline';
-        btnLoader.style.display = 'none';
-        downloadButton.disabled = false;
-    }
-}
-
 const getData = async () => {
+    loader.style.display = 'block'; // Show loader
     const videoId = extractVideoId(userUrl.value);
-    if (!videoId) {
-        alert("Invalid YouTube URL.");
-        return;
-    }
-
-    setLoading(true);
-
     const url = `https://youtube-mp3-2025.p.rapidapi.com/v1/social/youtube/audio?id=${videoId}&quality=128kbps`;
     const options = {
         method: 'GET',
@@ -81,17 +49,12 @@ const getData = async () => {
         downloadAudio(result);
     } catch (error) {
         console.error(error);
-        alert("Something went wrong with the API.");
     } finally {
-        setLoading(false);
+        loader.style.display = 'none'; // Hide loader
     }
 }
 
 downloadButton.addEventListener("click", getData);
-
-userUrl.addEventListener("keypress", (e) => {
-    if (e.key === 'Enter') getData();
-});
 
 darkModeToggle.addEventListener("click", () => {
     document.body.classList.toggle('dark-mode');
