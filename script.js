@@ -29,57 +29,12 @@ const sanitizeName = (name) => {
     return (name || 'audio').replace(/[\\/:*?"<>|]/g, '_').trim();
 };
 
-const loadScript = (src) => new Promise((resolve, reject) => {
-    if (document.querySelector(`script[src="${src}"]`)) return resolve();
-    const s = document.createElement('script');
-    s.src = src;
-    s.onload = resolve;
-    s.onerror = reject;
-    document.head.appendChild(s);
-});
-
-const downloadWithTags = async (result, videoId) => {
-    // Load ID3 writer if not already in HTML
-    await loadScript('https://unpkg.com/browser-id3-writer@6.0.0/dist/browser-id3-writer.min.js');
-
-    const thumbnailUrl = result.thumbnail || result.thumb || `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
-
-    // Fetch audio + cover art
-    const [audioResp, imgResp] = await Promise.all([
-        fetch(result.link),
-        fetch(thumbnailUrl).catch(() => null)
-    ]);
-
-    const audioBuffer = await audioResp.arrayBuffer();
-    const coverBuffer = imgResp && imgResp.ok ? await imgResp.arrayBuffer() : null;
-
-    const writer = new ID3Writer(audioBuffer);
-    writer.setFrame('TIT2', result.title || 'Unknown Title')
-          .setFrame('TPE1', result.author || result.channel || 'YouTube')
-          .setFrame('TALB', 'YouTube Audio');
-
-    if (coverBuffer) {
-        writer.setFrame('APIC', {
-            type: 3,
-            data: coverBuffer,
-            description: 'Cover'
-        });
-    }
-
-    writer.addTag();
-
-    const blob = writer.getBlob();
-    const url = URL.createObjectURL(blob);
-
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${sanitizeName(result.title)}.mp3`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-
-    showToast('✓ Downloaded with cover art!');
+const getYouTubeInfo = async (videoId) => {
+    // Public oEmbed endpoint — no API key, CORS enabled
+    const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`;
+    const res = await fetch(oembedUrl);
+    if (!res.ok) throw new Error("Could not fetch YouTube info");
+    return await res.json();
 };
 
 const getData = async () => {
@@ -94,24 +49,41 @@ const getData = async () => {
         return;
     }
 
-    const url = `https://youtube-mp3-2025.p.rapidapi.com/v1/social/youtube/audio?id=${videoId}&quality=128kbps`;
-    const options = {
-        method: 'GET',
-        headers: {
-            'x-rapidapi-key': 'a94ac112c2msh63ce871423caa05p1078f4jsne4c48d287a5c',
-            'x-rapidapi-host': 'youtube-mp3-2025.p.rapidapi.com'
-        }
-    };
-
     try {
+        // 1. Get exact YouTube title & thumbnail
+        const ytInfo = await getYouTubeInfo(videoId);
+        const title = ytInfo.title || 'audio';
+        const thumb = ytInfo.thumbnail_url || `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
+
+        // 2. Get MP3 link from RapidAPI
+        const url = `https://youtube-mp3-2025.p.rapidapi.com/v1/social/youtube/audio?id=${videoId}&quality=128kbps`;
+        const options = {
+            method: 'GET',
+            headers: {
+                'x-rapidapi-key': 'a94ac112c2msh63ce871423caa05p1078f4jsne4c48d287a5c',
+                'x-rapidapi-host': 'youtube-mp3-2025.p.rapidapi.com'
+            }
+        };
+
         const response = await fetch(url, options);
         const result = await response.json();
 
-        if (!result || !result.link) {
-            throw new Error("API did not return a download link.");
+        // Some RapidAPI responses nest the link; handle both
+        const link = result.link || (result.data && result.data.link);
+        if (!link) {
+            throw new Error("API did not return a download link: " + JSON.stringify(result));
         }
 
-        await downloadWithTags(result, videoId);
+        // 3. Trigger download with the YouTube title
+        const a = document.createElement('a');
+        a.href = link;
+        a.download = `${sanitizeName(title)}.mp3`;
+        a.target = '_blank'; // fallback if browser ignores download attr for cross-origin
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+
+        showToast('Download started: ' + title);
     } catch (error) {
         console.error(error);
         showToast('Failed: ' + error.message);
