@@ -4,12 +4,18 @@ const loader = document.getElementById('loader');
 const toast = document.getElementById('toast');
 const darkModeToggle = document.getElementById('dark-mode-toggle');
 
-const YOUTUBE_API_KEY = "AIzaSyCT4M1bTr9_9hDJCbhVPYcHtU-BlK0HglQ";
+// Public Piped instances (keyless). Falls back through them if one is down.
+const PIPED_INSTANCES = [
+    'https://pipedapi.kavin.rocks',
+    'https://pipedapi.adminforge.de',
+    'https://api.piped.yt'
+];
 
 const extractVideoId = (url) => {
     try {
         const parsedUrl = new URL(url);
         if (parsedUrl.searchParams.has('v')) return parsedUrl.searchParams.get('v');
+        if (parsedUrl.hostname === 'youtu.be') return parsedUrl.pathname.slice(1);
         return parsedUrl.pathname.split('/').find(s => s.length === 11);
     } catch { return null; }
 };
@@ -24,11 +30,38 @@ const sanitizeName = (name) => {
     return (name || 'audio').replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 100);
 };
 
-const getYouTubeInfo = async (videoId) => {
-    const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${videoId}&key=${YOUTUBE_API_KEY}`);
-    const data = await res.json();
-    if (!data.items || data.items.length === 0) throw new Error("Video not found");
-    return data.items[0].snippet;
+const getTitle = async (videoId) => {
+    try {
+        const res = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`);
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        return data.title || 'audio';
+    } catch {
+        return 'audio';
+    }
+};
+
+const getAudioStream = async (videoId) => {
+    for (const instance of PIPED_INSTANCES) {
+        try {
+            const res = await fetch(`${instance}/streams/${videoId}`);
+            if (!res.ok) continue;
+            const data = await res.json();
+
+            const audioStreams = data.audioStreams || [];
+            if (!audioStreams.length) continue;
+
+            // Prefer highest bitrate audio stream
+            audioStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+            return {
+                url: audioStreams[0].url,
+                title: data.title || null
+            };
+        } catch (e) {
+            console.warn(`Piped instance failed: ${instance}`);
+        }
+    }
+    throw new Error('All audio instances failed. Try another video.');
 };
 
 const getData = async () => {
@@ -44,34 +77,17 @@ const getData = async () => {
     }
 
     try {
-        const snippet = await getYouTubeInfo(videoId);
-        const title = sanitizeName(snippet.title);
+        const [ytTitle, audio] = await Promise.all([
+            getTitle(videoId),
+            getAudioStream(videoId)
+        ]);
 
-        // Use a public converter (no rapidapi) — cobalt or similar
-        // For this example, we'll use the ytmp3 public API that returns direct MP3
-        const apiUrl = `https://api.vevioz.com/api/button/mp3/${videoId}`;
-        
-        // Since direct fetch to vevioz returns HTML, we'll use a fallback.
-        // Better: use the RapidAPI endpoint if still active.
-        const rapidUrl = `https://youtube-mp3-2025.p.rapidapi.com/v1/social/youtube/audio?id=${videoId}&quality=128kbps`;
-        const response = await fetch(rapidUrl, {
-            method: 'GET',
-            headers: {
-                'x-rapidapi-key': 'a94ac112c2msh63ce871423caa05p1078f4jsne4c48d287a5c',
-                'x-rapidapi-host': 'youtube-mp3-2025.p.rapidapi.com'
-            }
-        });
-
-        const result = await response.json();
-        const mp3Link = result.link || (result.data && result.data.link);
-
-        if (!mp3Link || mp3Link.includes('.html')) {
-            throw new Error('Converter API failed. The RapidAPI key might be dead.');
-        }
+        const title = sanitizeName(audio.title || ytTitle);
 
         const a = document.createElement('a');
-        a.href = mp3Link;
+        a.href = audio.url;
         a.download = `${title}.mp3`;
+        a.target = '_blank'; // fallback if CORS blocks download attribute
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -87,5 +103,11 @@ const getData = async () => {
 };
 
 downloadButton.addEventListener('click', getData);
-userUrl.addEventListener('keypress', (e) => { if (e.key === 'Enter') getData(); });
-darkModeToggle.addEventListener('click', () => document.body.classList.toggle('dark-mode'));
+
+userUrl.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') getData();
+});
+
+darkModeToggle.addEventListener('click', () => {
+    document.body.classList.toggle('dark-mode');
+});
