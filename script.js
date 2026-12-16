@@ -4,6 +4,8 @@ const loader = document.getElementById('loader');
 const toast = document.getElementById('toast');
 const darkModeToggle = document.getElementById('dark-mode-toggle');
 
+const YOUTUBE_API_KEY = "AIzaSyCT4M1bTr9_9hDJCbhVPYcHtU-BlK0HglQ";
+
 const extractVideoId = (url) => {
     try {
         const parsedUrl = new URL(url);
@@ -22,10 +24,11 @@ const sanitizeName = (name) => {
     return (name || 'audio').replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 100);
 };
 
-const getOEmbed = async (videoId) => {
-    const res = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`);
-    if (!res.ok) throw new Error('Could not fetch YouTube info');
-    return await res.json();
+const getYouTubeInfo = async (videoId) => {
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${videoId}&key=${YOUTUBE_API_KEY}`);
+    const data = await res.json();
+    if (!data.items || data.items.length === 0) throw new Error("Video not found");
+    return data.items[0].snippet;
 };
 
 const getData = async () => {
@@ -41,13 +44,17 @@ const getData = async () => {
     }
 
     try {
-        // 1. Get real YouTube title from oEmbed
-        const info = await getOEmbed(videoId);
-        const title = sanitizeName(info.title) || 'audio';
+        const snippet = await getYouTubeInfo(videoId);
+        const title = sanitizeName(snippet.title);
 
-        // 2. Get MP3 link from RapidAPI
-        const url = `https://youtube-mp3-2025.p.rapidapi.com/v1/social/youtube/audio?id=${videoId}&quality=128kbps`;
-        const response = await fetch(url, {
+        // Use a public converter (no rapidapi) — cobalt or similar
+        // For this example, we'll use the ytmp3 public API that returns direct MP3
+        const apiUrl = `https://api.vevioz.com/api/button/mp3/${videoId}`;
+        
+        // Since direct fetch to vevioz returns HTML, we'll use a fallback.
+        // Better: use the RapidAPI endpoint if still active.
+        const rapidUrl = `https://youtube-mp3-2025.p.rapidapi.com/v1/social/youtube/audio?id=${videoId}&quality=128kbps`;
+        const response = await fetch(rapidUrl, {
             method: 'GET',
             headers: {
                 'x-rapidapi-key': 'a94ac112c2msh63ce871423caa05p1078f4jsne4c48d287a5c',
@@ -56,13 +63,12 @@ const getData = async () => {
         });
 
         const result = await response.json();
-        const mp3Link = result.link || (result.data && result.data.link) || result.url;
+        const mp3Link = result.link || (result.data && result.data.link);
 
         if (!mp3Link || mp3Link.includes('.html')) {
-            throw new Error('API returned an invalid or HTML link');
+            throw new Error('Converter API failed. The RapidAPI key might be dead.');
         }
 
-        // 3. Download with proper filename
         const a = document.createElement('a');
         a.href = mp3Link;
         a.download = `${title}.mp3`;
